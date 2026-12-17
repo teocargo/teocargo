@@ -63,10 +63,11 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:0 15px 25px}
     <div class="totalrow grand"><span>Total</span><span id="total">฿0.00</span></div>
   </div>
   <button class="checkout" id="checkout" disabled>Complete sale & create invoice</button>
-  <div class="note">Completing a sale creates an invoice with the current date and time. Download it as a PDF or PNG image.</div>
-  <div id="invoiceActions" style="display:none;gap:8px;margin-top:10px">
+  <div class="note">Completing a sale creates an invoice and keeps the cart. Start a new cart when you're ready for another sale.</div>
+  <div id="invoiceActions" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
     <button id="downloadPdf" style="flex:1">Download PDF</button>
     <button id="downloadPng" class="secondary" style="flex:1">Download PNG</button>
+    <button id="newSale" class="ghost" style="grid-column:1/-1">New cart</button>
   </div>
 </aside>
 </main>
@@ -107,7 +108,7 @@ for(const item of starterProducts){
  if(i>=0)products[i]={...products[i],...item};else products.push(item);
 }
 try { localStorage.setItem("teocargo_products",JSON.stringify(products)); } catch(e) {}
-let cart={};let lastSale=null;let editingProductId=null;
+let cart={};let lastSale=null;let saleCompleted=false;let editingProductId=null;
 const cartQtyOptions=[1,2,3,4,5,6,7,8,9,10,12,15,20,25,50,100];
 const bahtNumber=n=>Number(n).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
 const peso=n=>"฿"+bahtNumber(n);
@@ -120,23 +121,31 @@ function renderProducts(){
  document.getElementById("productCount").textContent=shown.length+" products";
  document.getElementById("products").innerHTML=shown.map(p=>{const added=!!cart[p.id];return `<article class="product"><img src="${esc(p.image||"")}" alt="" onerror="this.style.visibility='hidden'"><div class="pbody"><div class="product-name">${esc(p.name)}</div><div class="muted small">${esc(p.category)}</div><div class="price">${peso(p.price)}</div><button class="${added?'added-button':''}" onclick="addToCart(${p.id})" ${added?'disabled':''}>${added?'Added':'Add to cart'}</button><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="ghost small" onclick="editProduct(${p.id})">Edit</button><button class="danger small" onclick="deleteProduct(${p.id})">Delete</button></div></div></article>`}).join("")||'<div class="empty">No products found.</div>';
 }
-function addToCart(id){cart[id]=(cart[id]||0)+1;renderCart()}
+function invalidateCompletedSale(){
+ if(!saleCompleted)return;
+ saleCompleted=false;lastSale=null;document.getElementById("invoiceActions").style.display="none";
+}
+function addToCart(id){invalidateCompletedSale();cart[id]=(cart[id]||0)+1;renderCart()}
 function setCartQty(id,value){
  if(value==="custom")return;
  const qty=Number(value);
  if(!Number.isSafeInteger(qty)||qty<1){toast("Enter a whole number of units greater than zero.");renderCart();return}
+ if(cart[id]===qty)return;
+ invalidateCompletedSale();
  cart[id]=qty;renderCart();
 }
-function removeItem(id){delete cart[id];renderCart()}
+function removeItem(id){invalidateCompletedSale();delete cart[id];renderCart()}
 function cartRows(){return Object.entries(cart).map(([id,qty])=>{let p=products.find(x=>x.id===Number(id));return p?{...p,qty,amount:p.price*qty}:null}).filter(Boolean)}
 function renderCart(){
  let rows=cartRows(),count=rows.reduce((s,p)=>s+p.qty,0),sum=rows.reduce((s,p)=>s+p.amount,0);
  document.getElementById("cartItems").innerHTML=rows.length?rows.map(p=>`<div class="cart-item"><div><div class="item-title">${esc(p.name)}</div><div class="muted small">${peso(p.price)} each</div><div class="item-controls"><select class="qty-select" aria-label="Choose units for ${esc(p.name)}" onchange="setCartQty(${p.id},this.value)"><option value="custom" ${cartQtyOptions.includes(p.qty)?'':'selected'}>Custom</option>${cartQtyOptions.map(qty=>`<option value="${qty}" ${p.qty===qty?'selected':''}>${qty} units</option>`).join("")}</select><input class="qty-input" type="number" min="1" step="1" value="${p.qty}" aria-label="Type units for ${esc(p.name)}" onchange="setCartQty(${p.id},this.value)"><button class="danger small" onclick="removeItem(${p.id})">Remove</button></div></div><div class="item-total">${peso(p.amount)}</div></div>`).join(""):'<div class="empty">Your cart is empty.<br><span class="small">Add products to begin a sale.</span></div>';
- document.getElementById("itemCount").textContent=count;document.getElementById("subtotal").textContent=peso(sum);document.getElementById("total").textContent=peso(sum);document.getElementById("checkout").disabled=!rows.length;
+ document.getElementById("itemCount").textContent=count;document.getElementById("subtotal").textContent=peso(sum);document.getElementById("total").textContent=peso(sum);document.getElementById("checkout").disabled=!rows.length||saleCompleted;
  renderProducts();
 }
 document.getElementById("search").addEventListener("input",renderProducts);document.getElementById("category").addEventListener("change",renderProducts);
-document.getElementById("clearCart").onclick=()=>{cart={};renderCart();document.getElementById("invoiceActions").style.display="none"};
+function startNewCart(){cart={};lastSale=null;saleCompleted=false;document.getElementById("invoiceActions").style.display="none";renderCart()}
+document.getElementById("clearCart").onclick=startNewCart;
+document.getElementById("newSale").onclick=startNewCart;
 function resetProductForm(){
  editingProductId=null;
  ["newName","newPrice","newImage"].forEach(id=>document.getElementById(id).value="");
@@ -158,6 +167,7 @@ function editProduct(id){
 function deleteProduct(id){
  const p=products.find(x=>x.id===id);if(!p)return;
  if(!confirm('Delete "'+p.name+'" from your catalog?'))return;
+ if(cart[id])invalidateCompletedSale();
  products=products.filter(x=>x.id!==id);delete cart[id];saveProducts();renderProducts();renderCart();
  if(editingProductId===id)resetProductForm();toast("Product deleted.");
 }
@@ -180,9 +190,9 @@ function makeInvoice(){
  document.getElementById("invNumber").textContent="Invoice: "+number;document.getElementById("invDate").textContent=date;
  document.getElementById("invRows").innerHTML=rows.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.qty}</td><td>${peso(p.price)}</td><td>${peso(p.amount)}</td></tr>`).join("");
  document.getElementById("invQty").textContent=lastSale.count;document.getElementById("invTotal").textContent=peso(lastSale.total);
- document.getElementById("invoiceActions").style.display="flex";
+ document.getElementById("invoiceActions").style.display="grid";
 }
-document.getElementById("checkout").onclick=()=>{if(!cartRows().length)return;makeInvoice();cart={};renderCart();toast("Sale completed. Your invoice is ready.")};
+document.getElementById("checkout").onclick=()=>{if(!cartRows().length||saleCompleted)return;makeInvoice();saleCompleted=true;renderCart();toast("Invoice ready. Your cart has been kept.")};
 async function invoiceCanvas(){if(!lastSale){toast("Complete a sale first.");return null}if(!window.html2canvas){toast("Invoice tools need an internet connection. Try again.");return null}return await html2canvas(document.getElementById("invoiceArea"),{scale:2,backgroundColor:"#ffffff"})}
 document.getElementById("downloadPng").onclick=async()=>{try{let c=await invoiceCanvas();if(!c)return;let a=document.createElement("a");a.download=lastSale.number+".png";a.href=c.toDataURL("image/png");a.click()}catch(e){toast("Could not create PNG. Please try again.")}};
 let thaiFontBase64=null;
