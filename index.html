@@ -65,7 +65,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:0 15px 25px}
   <button class="checkout" id="checkout" disabled>Complete sale & create invoice</button>
   <div class="note">Completing a sale creates an invoice and keeps the cart. Start a new cart when you're ready for another sale.</div>
   <div id="invoiceActions" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
-    <button id="downloadPdf" style="flex:1">Download PDF</button>
+    <button id="downloadPdf" style="flex:1">Open PDF in new tab</button>
     <button id="downloadPng" class="secondary" style="flex:1">Download PNG</button>
     <button id="newSale" class="ghost" style="grid-column:1/-1">New cart</button>
   </div>
@@ -108,12 +108,20 @@ for(const item of starterProducts){
  if(i>=0)products[i]={...products[i],...item};else products.push(item);
 }
 try { localStorage.setItem("teocargo_products",JSON.stringify(products)); } catch(e) {}
-let cart={};let lastSale=null;let saleCompleted=false;let editingProductId=null;
+function loadCart(){
+ try{
+  const saved=JSON.parse(localStorage.getItem("teocargo_cart")||"null");
+  if(!saved||typeof saved!=="object"||Array.isArray(saved))return {};
+  return Object.fromEntries(Object.entries(saved).filter(([id,qty])=>products.some(p=>Number(p.id)===Number(id))&&Number.isSafeInteger(qty)&&qty>0));
+ }catch(e){return {}}
+}
+let cart=loadCart();let lastSale=null;let saleCompleted=false;let editingProductId=null;
 const cartQtyOptions=[1,2,3,4,5,6,7,8,9,10,12,15,20,25,50,100];
 const bahtNumber=n=>Number(n).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
 const peso=n=>"฿"+bahtNumber(n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function saveProducts(){try{localStorage.setItem("teocargo_products",JSON.stringify(products))}catch(e){toast("Browser storage is unavailable; changes may not be saved.")}}
+function saveCart(){try{localStorage.setItem("teocargo_cart",JSON.stringify(cart))}catch(e){toast("Browser storage is unavailable; your cart may not be saved.")}}
 function toast(msg){let t=document.getElementById("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",2200)}
 function renderProducts(){
  const q=document.getElementById("search").value.toLowerCase(),cat=document.getElementById("category").value;
@@ -140,6 +148,7 @@ function renderCart(){
  let rows=cartRows(),count=rows.reduce((s,p)=>s+p.qty,0),sum=rows.reduce((s,p)=>s+p.amount,0);
  document.getElementById("cartItems").innerHTML=rows.length?rows.map(p=>`<div class="cart-item"><div><div class="item-title">${esc(p.name)}</div><div class="muted small">${peso(p.price)} each</div><div class="item-controls"><select class="qty-select" aria-label="Choose units for ${esc(p.name)}" onchange="setCartQty(${p.id},this.value)"><option value="custom" ${cartQtyOptions.includes(p.qty)?'':'selected'}>Custom</option>${cartQtyOptions.map(qty=>`<option value="${qty}" ${p.qty===qty?'selected':''}>${qty} units</option>`).join("")}</select><input class="qty-input" type="number" min="1" step="1" value="${p.qty}" aria-label="Type units for ${esc(p.name)}" onchange="setCartQty(${p.id},this.value)"><button class="danger small" onclick="removeItem(${p.id})">Remove</button></div></div><div class="item-total">${peso(p.amount)}</div></div>`).join(""):'<div class="empty">Your cart is empty.<br><span class="small">Add products to begin a sale.</span></div>';
  document.getElementById("itemCount").textContent=count;document.getElementById("subtotal").textContent=peso(sum);document.getElementById("total").textContent=peso(sum);document.getElementById("checkout").disabled=!rows.length||saleCompleted;
+ saveCart();
  renderProducts();
 }
 document.getElementById("search").addEventListener("input",renderProducts);document.getElementById("category").addEventListener("change",renderProducts);
@@ -279,8 +288,10 @@ function drawInvoiceCopy(pdf, x, y, w, h, pageRows, pageIndex, pageCount, isLast
  pdf.setFont("helvetica","normal");pdf.text(footerSuffix,footerX+prefixWidth+symbolWidth,y+h-5);
 }
 document.getElementById("downloadPdf").onclick=async()=>{
+ let invoiceTab=null;
  try{
   if(!lastSale){toast("Complete a sale first.");return}
+  invoiceTab=window.open("about:blank","_blank");
   const {jsPDF}=window.jspdf;
   const pdf=new jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
   await registerThaiFont(pdf);
@@ -295,8 +306,10 @@ document.getElementById("downloadPdf").onclick=async()=>{
    drawInvoiceCopy(pdf,margin+copyW+gap,top,copyW,copyH,rows,index,pages.length,index===pages.length-1);
    pdf.setDrawColor(160,164,174);pdf.setLineDashPattern([1,1],0);pdf.line(pageW/2,top,pageW/2,pageH-top);pdf.setLineDashPattern([],0);
   });
-  pdf.save(lastSale.number+".pdf");
- }catch(e){console.error("PDF generation failed:",e);toast(e.message==="Could not load the Thai font."?"Could not load the PDF font. Reload and try again.":"Could not create PDF. Please try again.")}
+  if(!invoiceTab){toast("Allow pop-ups to open the PDF in a separate tab.");return}
+  const pdfUrl=URL.createObjectURL(pdf.output("blob"));
+  invoiceTab.location.href=pdfUrl;
+ }catch(e){if(invoiceTab&&!invoiceTab.closed)invoiceTab.close();console.error("PDF generation failed:",e);toast(e.message==="Could not load the Thai font."?"Could not load the PDF font. Reload and try again.":"Could not create PDF. Please try again.")}
 };
 document.getElementById("todayLabel").textContent=new Date().toLocaleDateString("en-PH",{dateStyle:"medium"});
 renderProducts();renderCart();
