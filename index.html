@@ -22,7 +22,7 @@ button:active{transform:translateY(1px)}button.secondary{background:var(--accent
 .product{border:1px solid var(--line);border-radius:13px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
 .product img{width:100%;height:112px;object-fit:cover;background:#f0f1f5}.product .pbody{padding:10px;display:grid;gap:5px;flex:1}.product-name{font-weight:700}.price{font-weight:750}.product button{margin-top:5px;padding:9px}.catalog-qty{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:7px;margin-top:5px}.catalog-qty button{margin:0;padding:6px 8px}.catalog-qty strong{text-align:center;font-variant-numeric:tabular-nums}
 .cart-panel{display:flex;flex-direction:column;min-height:260px}.cart-head{display:flex;justify-content:space-between;align-items:center;flex:0 0 auto}.cart-items{min-height:90px;display:grid;gap:10px;margin:12px 0}.empty{padding:25px 8px;text-align:center;color:var(--muted);background:#fafbfc;border:1px dashed var(--line);border-radius:12px}
-.cart-item{display:grid;grid-template-columns:1fr auto;gap:8px;border-bottom:1px solid var(--line);padding-bottom:10px}.item-title{font-weight:700}.item-controls{display:flex;align-items:center;gap:7px;margin-top:6px}.item-controls button{padding:4px 9px}.item-total{font-weight:750;white-space:nowrap}
+.cart-item{display:grid;grid-template-columns:1fr auto;gap:8px;border-bottom:1px solid var(--line);padding-bottom:10px}.item-title{font-weight:700}.item-controls{display:flex;align-items:center;gap:7px;margin-top:6px;flex-wrap:wrap}.item-controls button{padding:4px 9px}.item-controls .qty-select{width:88px;padding:4px 6px}.item-controls .qty-input{width:78px;padding:4px 6px}.item-total{font-weight:750;white-space:nowrap}
 .totalbox{border-top:1px solid var(--line);padding-top:13px;margin-top:12px}.totalrow{display:flex;justify-content:space-between;margin:7px 0}.grand{font-size:23px;font-weight:850}.checkout{width:100%;margin-top:12px;padding:14px}
 .admin{margin-top:18px}.admin summary{font-weight:750;cursor:pointer}.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}.formgrid .wide{grid-column:1/-1}.note{background:#f6f7fb;border-radius:10px;padding:10px;color:#646b7b;font-size:12px;margin-top:10px}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:0 15px 25px}
@@ -108,6 +108,7 @@ for(const item of starterProducts){
 }
 try { localStorage.setItem("teocargo_products",JSON.stringify(products)); } catch(e) {}
 let cart={};let productQty={};let lastSale=null;let editingProductId=null;
+const cartQtyOptions=[1,2,3,4,5,6,7,8,9,10,12,15,20,25,50,100];
 const bahtNumber=n=>Number(n).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
 const peso=n=>"฿"+bahtNumber(n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -121,12 +122,17 @@ function renderProducts(){
 }
 function adjustProductQty(id,delta){productQty[id]=Math.max(1,(productQty[id]||1)+delta);renderProducts()}
 function addToCart(id){cart[id]=(cart[id]||0)+(productQty[id]||1);productQty[id]=1;renderCart()}
-function changeQty(id,delta){cart[id]=(cart[id]||0)+delta;if(cart[id]<=0)delete cart[id];renderCart()}
+function setCartQty(id,value){
+ if(value==="custom")return;
+ const qty=Number(value);
+ if(!Number.isSafeInteger(qty)||qty<1){toast("Enter a whole number of units greater than zero.");renderCart();return}
+ cart[id]=qty;renderCart();
+}
 function removeItem(id){delete cart[id];renderCart()}
 function cartRows(){return Object.entries(cart).map(([id,qty])=>{let p=products.find(x=>x.id===Number(id));return p?{...p,qty,amount:p.price*qty}:null}).filter(Boolean)}
 function renderCart(){
  let rows=cartRows(),count=rows.reduce((s,p)=>s+p.qty,0),sum=rows.reduce((s,p)=>s+p.amount,0);
- document.getElementById("cartItems").innerHTML=rows.length?rows.map(p=>`<div class="cart-item"><div><div class="item-title">${esc(p.name)}</div><div class="muted small">${peso(p.price)} each</div><div class="item-controls"><button class="ghost" onclick="changeQty(${p.id},-1)">−</button><strong>${p.qty}</strong><button class="ghost" onclick="changeQty(${p.id},1)">+</button><button class="danger small" onclick="removeItem(${p.id})">Remove</button></div></div><div class="item-total">${peso(p.amount)}</div></div>`).join(""):'<div class="empty">Your cart is empty.<br><span class="small">Add products to begin a sale.</span></div>';
+ document.getElementById("cartItems").innerHTML=rows.length?rows.map(p=>`<div class="cart-item"><div><div class="item-title">${esc(p.name)}</div><div class="muted small">${peso(p.price)} each</div><div class="item-controls"><select class="qty-select" aria-label="Choose units for ${esc(p.name)}" onchange="setCartQty(${p.id},this.value)"><option value="custom" ${cartQtyOptions.includes(p.qty)?'':'selected'}>Custom</option>${cartQtyOptions.map(qty=>`<option value="${qty}" ${p.qty===qty?'selected':''}>${qty} units</option>`).join("")}</select><input class="qty-input" type="number" min="1" step="1" value="${p.qty}" aria-label="Type units for ${esc(p.name)}" onchange="setCartQty(${p.id},this.value)"><button class="danger small" onclick="removeItem(${p.id})">Remove</button></div></div><div class="item-total">${peso(p.amount)}</div></div>`).join(""):'<div class="empty">Your cart is empty.<br><span class="small">Add products to begin a sale.</span></div>';
  document.getElementById("itemCount").textContent=count;document.getElementById("subtotal").textContent=peso(sum);document.getElementById("total").textContent=peso(sum);document.getElementById("checkout").disabled=!rows.length;
  renderProducts();
 }
