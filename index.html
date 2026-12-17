@@ -108,7 +108,8 @@ for(const item of starterProducts){
 }
 try { localStorage.setItem("teocargo_products",JSON.stringify(products)); } catch(e) {}
 let cart={};let productQty={};let lastSale=null;let editingProductId=null;
-const peso=n=>"฿"+Number(n).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
+const bahtNumber=n=>Number(n).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
+const peso=n=>"฿"+bahtNumber(n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function saveProducts(){try{localStorage.setItem("teocargo_products",JSON.stringify(products))}catch(e){toast("Browser storage is unavailable; changes may not be saved.")}}
 function toast(msg){let t=document.getElementById("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",2200)}
@@ -179,6 +180,31 @@ function makeInvoice(){
 document.getElementById("checkout").onclick=()=>{if(!cartRows().length)return;makeInvoice();cart={};renderCart();toast("Sale completed. Your invoice is ready.")};
 async function invoiceCanvas(){if(!lastSale){toast("Complete a sale first.");return null}if(!window.html2canvas){toast("Invoice tools need an internet connection. Try again.");return null}return await html2canvas(document.getElementById("invoiceArea"),{scale:2,backgroundColor:"#ffffff"})}
 document.getElementById("downloadPng").onclick=async()=>{try{let c=await invoiceCanvas();if(!c)return;let a=document.createElement("a");a.download=lastSale.number+".png";a.href=c.toDataURL("image/png");a.click()}catch(e){toast("Could not create PNG. Please try again.")}};
+let thaiFontBase64=null;
+async function registerThaiFont(pdf){
+ if(!thaiFontBase64){
+  const response=await fetch("./NotoSansThai.ttf");
+  if(!response.ok)throw new Error("Could not load the Thai font.");
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  let binary="";
+  for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  thaiFontBase64=btoa(binary);
+ }
+ pdf.addFileToVFS("NotoSansThai.ttf",thaiFontBase64);
+ pdf.addFont("NotoSansThai.ttf","NotoSansThai","normal");
+}
+function pdfBaht(pdf,amount,x,y,align="left"){
+ const font=pdf.getFont(),size=pdf.getFontSize(),value=bahtNumber(amount),gap=.25;
+ pdf.setFont("NotoSansThai","normal");
+ const symbolWidth=pdf.getTextWidth("฿");
+ pdf.setFont(font.fontName,font.fontStyle);
+ const valueWidth=pdf.getTextWidth(value);
+ const start=align==="right"?x-symbolWidth-gap-valueWidth:x;
+ pdf.setFont("NotoSansThai","normal");pdf.text("฿",start,y);
+ pdf.setFont(font.fontName,font.fontStyle);pdf.text(value,start+symbolWidth+gap,y);
+ pdf.setFontSize(size);
+ return start;
+}
 function drawInvoiceCopy(pdf, x, y, w, h, pageRows, pageIndex, pageCount, isLastPage){
  const left=x+5, right=x+w-5, contentW=right-left;
  const line=(yy)=>pdf.line(left,yy,right,yy);
@@ -209,8 +235,8 @@ function drawInvoiceCopy(pdf, x, y, w, h, pageRows, pageIndex, pageCount, isLast
   const rowHeight=Math.max(rowH,nameLines.length*3.2+2);
   pdf.text(nameLines,left,yy);
   pdf.text(String(p.qty),left+contentW*.58,yy,{align:"right"});
-  pdf.text(peso(p.price),left+contentW*.78,yy,{align:"right"});
-  pdf.text(peso(p.amount),right,yy,{align:"right"});
+  pdfBaht(pdf,p.price,left+contentW*.78,yy,"right");
+  pdfBaht(pdf,p.amount,right,yy,"right");
   yy+=rowHeight;
   pdf.setDrawColor(220,222,227);pdf.setLineWidth(.15);pdf.line(left,yy-2,right,yy-2);
  });
@@ -219,7 +245,9 @@ function drawInvoiceCopy(pdf, x, y, w, h, pageRows, pageIndex, pageCount, isLast
   pdf.setFont("helvetica","normal");pdf.setFontSize(7.5);
   pdf.text("Total items: "+lastSale.count,left,yy+6);
   pdf.setFont("helvetica","bold");pdf.setFontSize(11);
-  pdf.text("TOTAL  "+peso(lastSale.total),right,yy+13,{align:"right"});
+  const totalLabel="TOTAL  ",totalLabelWidth=pdf.getTextWidth(totalLabel);
+  const amountStart=pdfBaht(pdf,lastSale.total,right,yy+13,"right");
+  pdf.text(totalLabel,amountStart-totalLabelWidth,yy+13);
   pdf.setFont("helvetica","normal");pdf.setFontSize(7);
   pdf.text("Thank you for your purchase!",left,y+h-10);
  }else{
@@ -227,13 +255,20 @@ function drawInvoiceCopy(pdf, x, y, w, h, pageRows, pageIndex, pageCount, isLast
   pdf.text("Continued on next page",left,y+h-10);
  }
  pdf.setFont("helvetica","normal");pdf.setFontSize(6);
- pdf.text("THB (฿)  •  Copy "+(pageIndex+1)+" of "+pageCount,right,y+h-5,{align:"right"});
+ const footerPrefix="THB (",footerSuffix=")  •  Copy "+(pageIndex+1)+" of "+pageCount;
+ const prefixWidth=pdf.getTextWidth(footerPrefix),suffixWidth=pdf.getTextWidth(footerSuffix);
+ pdf.setFont("NotoSansThai","normal");
+ const symbolWidth=pdf.getTextWidth("฿"),footerX=right-prefixWidth-symbolWidth-suffixWidth;
+ pdf.setFont("helvetica","normal");pdf.text(footerPrefix,footerX,y+h-5);
+ pdf.setFont("NotoSansThai","normal");pdf.text("฿",footerX+prefixWidth,y+h-5);
+ pdf.setFont("helvetica","normal");pdf.text(footerSuffix,footerX+prefixWidth+symbolWidth,y+h-5);
 }
-document.getElementById("downloadPdf").onclick=()=>{
+document.getElementById("downloadPdf").onclick=async()=>{
  try{
   if(!lastSale){toast("Complete a sale first.");return}
   const {jsPDF}=window.jspdf;
   const pdf=new jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
+  await registerThaiFont(pdf);
   const pageW=297,pageH=210,margin=6,gap=4,copyW=(pageW-margin*2-gap)/2,top=7,copyH=pageH-14;
   const rowsPerPage=17;
   const pages=[];
@@ -246,7 +281,7 @@ document.getElementById("downloadPdf").onclick=()=>{
    pdf.setDrawColor(160,164,174);pdf.setLineDashPattern([1,1],0);pdf.line(pageW/2,top,pageW/2,pageH-top);pdf.setLineDashPattern([],0);
   });
   pdf.save(lastSale.number+".pdf");
- }catch(e){toast("Could not create PDF. Please try again.")}
+ }catch(e){console.error("PDF generation failed:",e);toast(e.message==="Could not load the Thai font."?"Could not load the PDF font. Reload and try again.":"Could not create PDF. Please try again.")}
 };
 document.getElementById("todayLabel").textContent=new Date().toLocaleDateString("en-PH",{dateStyle:"medium"});
 renderProducts();renderCart();
